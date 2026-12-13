@@ -68,6 +68,7 @@ describe("Feature 1: Extension Registration", () => {
 
   afterEach(() => {
     delete process.env.KIRO_API_KEY;
+    delete process.env.OMP_KIRO_PROVIDER_KEY;
     vi.unstubAllGlobals();
     rmSync(KIRO_MANAGEMENT_CACHE_PATH, { force: true });
   });
@@ -497,5 +498,46 @@ describe("Feature 1: Extension Registration", () => {
     const mod = await import("../src/index.js");
     const { KiroManagementHttpError } = await import("../src/management.js");
     expect(mod.KiroManagementHttpError).toBe(KiroManagementHttpError);
+  });
+
+  describe("Oh My Pi host", () => {
+    function mockOmpPi() {
+      const registerProvider = vi.fn();
+      const on = vi.fn();
+      const pi = { registerProvider, on, typebox: {} } as unknown as ExtensionAPI;
+      return { pi, registerProvider };
+    }
+
+    it("uses pi-kiro-api on OMP v19+ so it does not collide with the built-in kiro-api name", async () => {
+      const mod = await import("../src/index.js");
+      const { pi, registerProvider } = mockOmpPi();
+      mod.default(pi);
+
+      const config = registerProvider.mock.calls[0][1];
+      expect(config.api).toBe("pi-kiro-api");
+      expect(config.models.length).toBeGreaterThan(0);
+      expect(config.models.every((m: { api: string }) => m.api === "pi-kiro-api")).toBe(true);
+
+      const creds = { access: "x", refresh: "x", expires: 0, clientId: "", clientSecret: "", region: "us-east-1" };
+      const modified = config.oauth.modifyModels(config.models, creds);
+      expect(modified.every((m: { api: string }) => m.api === "pi-kiro-api")).toBe(true);
+    });
+
+    it("omits apiKey when unset on OMP and uses bare env var names when set", async () => {
+      const mod = await import("../src/index.js");
+      const first = mockOmpPi();
+      mod.default(first.pi);
+      expect(first.registerProvider.mock.calls[0][1]).not.toHaveProperty("apiKey");
+
+      process.env.OMP_KIRO_PROVIDER_KEY = "ksk_alias";
+      const second = mockOmpPi();
+      mod.default(second.pi);
+      expect(second.registerProvider.mock.calls[0][1].apiKey).toBe("OMP_KIRO_PROVIDER_KEY");
+
+      process.env.KIRO_API_KEY = "ksk_primary";
+      const third = mockOmpPi();
+      mod.default(third.pi);
+      expect(third.registerProvider.mock.calls[0][1].apiKey).toBe("KIRO_API_KEY");
+    });
   });
 });

@@ -185,6 +185,18 @@ export default function (pi: ExtensionAPI) {
     fetchUsage: fetchKiroUsage,
   });
 
+  // Oh My Pi (OMP) loads Pi extensions through its own ExtensionAPI, which
+  // injects a `typebox` module that Pi's API object never carries. On OMP v19+:
+  // - `"kiro-api"` is reserved as a built-in API name, so registering a custom
+  //   `streamSimple` must use a distinct API id (`"pi-kiro-api"`).
+  // - `apiKey` is resolved as a bare env var name and kept as a literal key
+  //   (outranking OAuth) when unset, so only pin it when the env var is set.
+  const isOmp = "typebox" in pi;
+  const kiroApi = (isOmp ? "pi-kiro-api" : "kiro-api") as Api;
+  const ompApiKeyEnv = ["KIRO_API_KEY", "OMP_KIRO_PROVIDER_KEY"].find((name) => process.env[name]);
+  const withApi = <T extends Model<Api>>(models: T[]): T[] =>
+    isOmp ? models.map((m) => ({ ...m, api: kiroApi })) : models;
+
   const credential = resolveLocalCredential();
   const streamSimple = createKiroStream(loadKiroUsageTracking());
   const oauth: NonNullable<ProviderConfig["oauth"]> & {
@@ -199,7 +211,7 @@ export default function (pi: ExtensionAPI) {
     getCliCredentials: getKiroCliCredentials,
     modifyModels: (models: Model<Api>[], cred: OAuthCredentials) => {
       const apiRegion = resolveApiRegion((cred as KiroCredentials).region);
-      const cachedKiro = getCachedModels(apiRegion);
+      const cachedKiro = withApi(getCachedModels(apiRegion));
       const nonKiro = models.filter((m: Model<Api>) => m.provider !== "kiro");
       const credentialProfileArn = (cred as KiroCredentials).profileArn;
       const modifiedKiro = cachedKiro.map((m: Model<Api>) => ({
@@ -216,12 +228,13 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerProvider("kiro", {
     baseUrl: getKiroEndpoints("us-east-1").runtime,
-    api: "kiro-api",
-    apiKey: "$KIRO_API_KEY",
+    api: kiroApi,
+    ...(isOmp
+      ? { ...(ompApiKeyEnv ? { apiKey: ompApiKeyEnv } : {}) }
+      : { apiKey: "$KIRO_API_KEY", refreshModels: refreshKiroModels }),
     // Seed with the on-disk catalog so hosts that list models right after startup
     // (e.g. RPC clients) see it before the async refresh below publishes.
-    models: getCachedModels(credentialRegion(credential)),
-    refreshModels: refreshKiroModels,
+    models: withApi(getCachedModels(credentialRegion(credential))),
     oauth,
     streamSimple,
   });

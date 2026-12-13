@@ -1881,8 +1881,16 @@ function streamKiroWithUsageTracking(
       // `errorMessage` is a flat string by contract, so without this a consumer
       // has to regex the class back out of prose. Diagnostics are the sanctioned
       // structured channel for exactly this ("provider/runtime diagnostics for
-      // failures and recoveries").
-      if (error instanceof KiroApiError) {
+      // failures and recoveries"). Oh My Pi's pi-ai shim lacks the diagnostic
+      // helpers and reads the HTTP status from `errorStatus` instead.
+      if (error instanceof KiroApiError || error instanceof KiroManagementHttpError) {
+        (output as AssistantMessage & { errorStatus?: number }).errorStatus = error.status;
+      }
+      if (
+        error instanceof KiroApiError &&
+        typeof PiAi.appendAssistantMessageDiagnostic === "function" &&
+        typeof PiAi.createAssistantMessageDiagnostic === "function"
+      ) {
         PiAi.appendAssistantMessageDiagnostic(
           output,
           PiAi.createAssistantMessageDiagnostic("kiro_api_error", error, {
